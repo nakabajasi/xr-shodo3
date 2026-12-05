@@ -278,7 +278,7 @@
 
     <div id="far-banner" class="hidden">
       <p id="far-banner-text">現地から離れているため、実座標では遠くに表示されます。</p>
-      <button id="btn-demo-place" class="hud-btn is-accent" type="button">正面18m先にお試し表示</button>
+      <button id="btn-demo-place" class="hud-btn is-accent" type="button">正面5m先にお試し表示（歩行テスト用）</button>
     </div>
 
     <div id="dir-guide" class="hidden">▶ 右へ回ってください</div>
@@ -316,7 +316,7 @@
 
   <div id="toast" role="status" aria-live="polite"></div>
 
-  <script src="../js/config.js?v=20261205c"></script>
+  <script src="../js/config.js?v=20261205d"></script>
   <script type="importmap">
   {
     "imports": {
@@ -772,12 +772,12 @@
         fwd.normalize();
         const baseX = (trackingMode === 'slam') ? camera.position.x : 0;
         const baseZ = (trackingMode === 'slam') ? camera.position.z : 0;
-        baseTargetPos.set(baseX + fwd.x * 18, 0, baseZ + fwd.z * 18);
+        baseTargetPos.set(baseX + fwd.x * 5, 0, baseZ + fwd.z * 5);
       } else {
-        baseTargetPos.set(0, 0, -18);
+        baseTargetPos.set(0, 0, -5);
       }
       updateCombinedTarget(true);
-      hudDist.textContent = 'お試し表示（正面 約18m）';
+      hudDist.textContent = 'お試し表示（正面 約5m）';
       farBanner.classList.add('hidden');
       btnToggleDemo.classList.remove('hidden');
     }
@@ -1011,7 +1011,7 @@
 
         try {
           const allowed = (XR8.XrConfig && XR8.XrConfig.device)
-            ? XR8.XrConfig.device().MOBILE_AND_HEADSETS
+            ? XR8.XrConfig.device().MOBILE
             : undefined;
           XR8.run({ canvas, allowedDevices: allowed });
         } catch (err) {
@@ -1079,6 +1079,14 @@
             // 毎フレーム「固定ワールド座標(baseTargetPos + manualOffset)」へ滑らかに補間（カメラ移動で連れ回さない）
             const smoothAlpha = 1 - Math.exp(-GPS_SMOOTH_LAMBDA * dt);
             modelPivot.position.lerp(combinedTargetPos, smoothAlpha);
+          } else if (arPhase === 'placed' && camera) {
+            // 6DoFで歩いた距離・建物中心までの実距離をリアルタイム表示
+            const distToModel = Math.hypot(
+              modelPivot.position.x - camera.position.x,
+              modelPivot.position.z - camera.position.z
+            );
+            const movedFromOrigin = Math.hypot(camera.position.x, camera.position.z);
+            hudDist.textContent = `建物まで ${distToModel.toFixed(1)}m（歩行移動 ${movedFromOrigin.toFixed(1)}m）`;
           }
           updateDirectionGuide();
         },
@@ -1095,20 +1103,23 @@
 
     async function startSlamEngine(motionGranted) {
       // PCやモーション拒否時は8th Wallのデスクトップ3D/黒画面を避けて即フォールバック
-      if (!motionGranted || !isMobileLikeDevice()) {
-        return false;
+      if (!motionGranted) {
+        return { ok: false, reason: 'モーション権限未許可' };
       }
-      const XR8 = await waitForXR8(4500);
+      if (!isMobileLikeDevice()) {
+        return { ok: false, reason: 'PCブラウザ' };
+      }
+      const XR8 = await waitForXR8(5500);
       if (!XR8 || !XR8.XrController || !XR8.Threejs || !XR8.GlTextureRenderer) {
-        return false;
+        return { ok: false, reason: '8th Wall読込失敗' };
       }
       try {
-        if (typeof XR8.loadChunk === 'function') {
+        if (!XR8.XrController && typeof XR8.loadChunk === 'function') {
           await XR8.loadChunk('slam');
         }
         XR8.XrController.configure({
           disableWorldTracking: false,
-          scale: 'absolute',
+          scale: 'responsive',
         });
         XR8.addCameraPipelineModules([
           XR8.GlTextureRenderer.pipelineModule(),
@@ -1125,13 +1136,14 @@
         trackingMode = 'slam';
         xrRunning = true;
         videoEl.classList.add('hidden');
-        return true;
+        return { ok: true, reason: '' };
       } catch (err) {
+        const reason = (err && err.message) ? err.message : String(err || '起動失敗');
         console.warn('[XR8 fallback to 3DoF]', err);
         try { if (typeof XR8.stop === 'function') XR8.stop(); } catch (_) {}
         try { if (typeof XR8.clearCameraPipelineModules === 'function') XR8.clearCameraPipelineModules(); } catch (_) {}
         recreateCanvas();
-        return false;
+        return { ok: false, reason };
       }
     }
 
@@ -1298,23 +1310,33 @@
       btnStart.disabled = true;
       btnStart.textContent = '6DoF AR・センサーを起動中…';
 
-      // iOS Safari対策: 他の await を挟む前に同期スタック内で最優先にモーションセンサー許可を要求する
-      let motionPermPromise = Promise.resolve('granted');
+      // iOS Safari対策: 同期スタック内で DeviceOrientation と DeviceMotion の両方を最優先要求する
+      // （8th Wall 6DoF SLAMのIMU追従には DeviceMotionEvent の許可が必須）
+      let orientPermPromise = Promise.resolve('granted');
+      let accelPermPromise = Promise.resolve('granted');
       if (typeof DeviceOrientationEvent !== 'undefined' &&
           typeof DeviceOrientationEvent.requestPermission === 'function') {
         try {
-          motionPermPromise = DeviceOrientationEvent.requestPermission();
+          orientPermPromise = DeviceOrientationEvent.requestPermission();
         } catch (err) {
-          motionPermPromise = Promise.reject(err);
+          orientPermPromise = Promise.reject(err);
+        }
+      }
+      if (typeof DeviceMotionEvent !== 'undefined' &&
+          typeof DeviceMotionEvent.requestPermission === 'function') {
+        try {
+          accelPermPromise = DeviceMotionEvent.requestPermission();
+        } catch (err) {
+          accelPermPromise = Promise.reject(err);
         }
       }
 
       let motionGranted = false;
       try {
-        const res = await motionPermPromise;
-        motionGranted = (res === 'granted');
+        const [resOrient, resAccel] = await Promise.all([orientPermPromise, accelPermPromise]);
+        motionGranted = (resOrient === 'granted' && resAccel === 'granted');
       } catch (err) {
-        console.warn('[orientation permission]', err);
+        console.warn('[motion/orientation permission]', err);
       }
 
       if (motionGranted) {
@@ -1323,10 +1345,10 @@
         hudDist.textContent = 'モーションセンサー未許可（設定から許可してください）';
       }
 
-      const slamOk = await startSlamEngine(motionGranted);
-      if (!slamOk) {
+      const slamResult = await startSlamEngine(motionGranted);
+      if (!slamResult.ok) {
         await startFallback3DofEngine();
-        showToast('3DoFセンサーモードで起動しました', 3600);
+        showToast(`3DoFモードで起動（6DoF不可: ${slamResult.reason}）`, 5000);
       }
 
       startScreen.classList.add('hidden');
