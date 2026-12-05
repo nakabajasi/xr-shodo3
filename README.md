@@ -1,17 +1,13 @@
-# XR正道官衙遺跡（GitHub Pages版）
+# XR正道官衙遺跡（Web AR / VR ガイド）v1.3
 
-京都府城陽市・国指定史跡「正道官衙遺跡」の Web AR/VR ガイドプロトタイプです。  
-ビルド不要の静的構成（HTML/CSS/JS）のため、そのまま **GitHub Pages** に公開して動作します。
+京都府城陽市の国指定史跡「正道官衙遺跡」の奈良時代復元建物を、スマートフォンブラウザ（iOS Safari / Android Chrome）で体験できる静的Webアプリです。GitHub Pages（HTTPS）でそのまま公開できます。
 
-## GitHub Pages 公開手順
-1. このフォルダの中身（`index.html`, `css/`, `js/`, `assets/`）を GitHub リポジトリのルート（または `/docs`）に配置して push します。
-2. リポジトリの **Settings → Pages** で対象ブランチを公開設定にします。
-3. 発行された `https://<ユーザー名>.github.io/<リポジトリ名>/` にスマートフォンからアクセスしてください。
+## 主な機能
+- **現地マップ＆探索（`index.html` / `js/app.js`）**: 史跡マップ上で復元建物・発掘遺構レイヤーを切り替え、各建物から「ここでAR（OS標準AR）」「現地でAR（6DoF WebAR）」「ウォークスルーVR」を起動できます。
+- **現地でAR（`ar/index.html`）**:
+  - 8th Wall 配布エンジンバイナリ（`@8thwall/engine-binary@1.0.0`）による6DoF SLAMとGPS測位を組み合わせ、位置合わせ後に「ここに配置」でGPS連動を解除して空間に完全固定できます（未対応環境・PCでは3DoFモードへ自動フォールバック）。
+  - 位置合わせ中は「位置移動（ドラッグ）」「向き回転（スワイプ）」で舗装や復元柱に微調整でき、「遺跡全体を復元」から現在地GPSを引き継いでVRへ切り替えられます。
+- **ウォークスルーVR（`vr/index.html`）**: 地点指定モードおよび現地GPS連動モードに対応しています。
 
-## GitHub Pages での GPS・AR 動作仕様
-- GitHub Pages は標準で **HTTPS** 配信されるため、ブラウザの `Geolocation API`（GPS位置情報）・`getUserMedia`（カメラ）・`<model-viewer>` による Web AR（Android: `.glb` / iOS Quick Look: `.usdz`）がそのまま動作します。
-- 初期状態では動作確認しやすいように **デモモード（GPS現地制限解除）** が ON になっています。本番運用時は `js/app.js` の `demoMode: false` に変更してください。
-- 地図タイルは OpenStreetMap および国土地理院タイルを使用しているため、APIキー不要・無料で運用可能です。
-
-## 素材の差し替え方法
-同梱の `ASSET_LIST.md` を参照し、`assets/images/` および `assets/models/` 内の同名ファイルを上書きしてください。
+## 設定ファイル
+- `js/config.js`: 建物座標、3Dモデルパス、GPS→VR座標変換係数、`magneticDeclinationDeg`（京都府城陽市付近の磁気偏角 `-7.8°`）を管理しています。
